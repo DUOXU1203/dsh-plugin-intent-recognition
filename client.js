@@ -37,6 +37,7 @@ window.__ModuleLoader__.load({
           { name: 'creditNo', type: 'string', required: true, description: 'Credit limit number, e.g. CRE-001' },
         ],
         template: 'UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}',
+        solution: '1. Check that contract {{contractNo}} exists and is not closed.\n2. Bind it to credit limit {{creditNo}}.',
       },
       {
         id: 'create_credit_limit',
@@ -49,6 +50,7 @@ window.__ModuleLoader__.load({
           { name: 'currency', type: 'string', required: false, description: 'Currency code, e.g. CNY or USD' },
         ],
         template: 'INSERT INTO credit_limit (customer_name, amount) VALUES ({{customerName}}, {{amount}})',
+        solution: '1. Check that customer {{customerName}} exists.\n2. Create a credit limit of {{amount}}.',
       },
       {
         id: 'revoke_credit_limit',
@@ -60,6 +62,7 @@ window.__ModuleLoader__.load({
           { name: 'reason', type: 'string', required: false, description: 'Reason for revoking' },
         ],
         template: 'DELETE FROM credit_limit WHERE credit_no = {{creditNo}}',
+        solution: '1. Confirm credit limit {{creditNo}} is active.\n2. Revoke the credit limit.',
       },
     ]
 
@@ -128,6 +131,11 @@ window.__ModuleLoader__.load({
         templatePlaceholder: 'UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}',
         errTemplateUnknownParam: 'SQL 模板引用了未定义的参数：',
         errTemplateQuoted: 'SQL 模板中的占位符不要自己加单引号：',
+        solution: '解决方案 / 操作步骤（可选）',
+        solutionHint:
+          '可用 {{参数名}} 占位符引用本场景参数，识别结果中按参数原值替换（不加引号）；引用的参数不齐时不填充并列出缺失。仅展示，不执行。',
+        solutionPlaceholder: '1. 检查合同 {{contractNo}} 是否存在且未完结\n2. 将合同绑定到授信 {{creditNo}}',
+        errSolutionUnknownParam: '解决方案引用了未定义的参数：',
       },
       en: {
         'meta.title': 'Intent recognition',
@@ -194,6 +202,11 @@ window.__ModuleLoader__.load({
         templatePlaceholder: 'UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}',
         errTemplateUnknownParam: 'SQL template references an undefined parameter: ',
         errTemplateQuoted: 'Do not wrap template placeholders in single quotes: ',
+        solution: 'Solution / steps (optional)',
+        solutionHint:
+          'Use {{name}} placeholders that reference this scene\'s parameters; values are substituted as plain text without quotes. If a referenced value is missing, the text is not rendered and the missing parameters are listed. Display only — never executed.',
+        solutionPlaceholder: '1. Check that contract {{contractNo}} exists and is not closed\n2. Bind it to credit limit {{creditNo}}',
+        errSolutionUnknownParam: 'Solution text references an undefined parameter: ',
       },
     }
 
@@ -253,7 +266,7 @@ window.__ModuleLoader__.load({
     }
 
     function emptyScene() {
-      return { id: '', name: '', purpose: '', whenToUse: '', params: [], template: '' }
+      return { id: '', name: '', purpose: '', whenToUse: '', params: [], template: '', solution: '' }
     }
 
     function emptyParam() {
@@ -277,6 +290,7 @@ window.__ModuleLoader__.load({
             description: text(param && param.description),
           })),
           template: typeof (scene && scene.template) === 'string' ? scene.template : '',
+          solution: typeof (scene && scene.solution) === 'string' ? scene.solution : '',
         })),
       }
     }
@@ -296,6 +310,7 @@ window.__ModuleLoader__.load({
             description: text(param.description),
           })),
           template: typeof scene.template === 'string' ? scene.template.replace(/\r\n?/g, '\n').trim() : '',
+          solution: typeof scene.solution === 'string' ? scene.solution.replace(/\r\n?/g, '\n').trim() : '',
         })),
       }
     }
@@ -346,6 +361,17 @@ window.__ModuleLoader__.load({
             if (name === '' || reportedQuoted.has(name)) continue
             reportedQuoted.add(name)
             errors.push(`${label}: ${t('errTemplateQuoted')}${name}`)
+          }
+        }
+
+        const solution = typeof scene.solution === 'string' ? scene.solution : ''
+        if (solution.trim() !== '') {
+          const reportedUnknown = new Set()
+          for (const match of solution.matchAll(TEMPLATE_PLACEHOLDER)) {
+            const name = match[1].trim()
+            if (name === '' || paramNames.has(name) || reportedUnknown.has(name)) continue
+            reportedUnknown.add(name)
+            errors.push(`${label}: ${t('errSolutionUnknownParam')}${name}`)
           }
         }
       })
@@ -551,6 +577,16 @@ window.__ModuleLoader__.load({
                     onChange: (event) => patchScene(sceneIndex, { template: event.target.value }),
                   }),
                   h('span', { className: 'dsh-ir-hint' }, tr('templateHint')),
+                ),
+                h('div', { className: 'dsh-ir-field' },
+                  h('span', { className: 'dsh-ir-label' }, tr('solution')),
+                  h('textarea', {
+                    className: 'dsh-ir-textarea', rows: 3, disabled: disabled,
+                    value: scene.solution || '', placeholder: tr('solutionPlaceholder'),
+                    'aria-label': tr('solution'),
+                    onChange: (event) => patchScene(sceneIndex, { solution: event.target.value }),
+                  }),
+                  h('span', { className: 'dsh-ir-hint' }, tr('solutionHint')),
                   scene.params.some(param => text(param.name) !== '')
                     ? h('span', { className: 'dsh-ir-hint' },
                         `${tr('templateParams')}: ${scene.params.map(param => text(param.name)).filter(name => name !== '').map(name => '{{' + name + '}}').join(', ')}`)

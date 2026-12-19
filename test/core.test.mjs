@@ -5,10 +5,13 @@ import {
   MAX_CANDIDATES,
   buildPromptSection,
   formatResult,
+  formatSceneDraft,
   normalizeScenes,
+  renderSolutionTemplate,
   renderSqlTemplate,
   sqlLiteral,
   templatePlaceholders,
+  validateSceneDraft,
   validateSubmission,
 } from '../lib/core.js'
 
@@ -55,6 +58,7 @@ test('normalizeScenes trims, drops invalid entries and duplicate params', () => 
       { name: 'y', type: 'string', required: true, description: '' },
     ],
     template: '',
+    solution: '',
   })
 })
 
@@ -170,7 +174,7 @@ test('malformed submissions are rejected', () => {
   assert.equal(validateSubmission([], { candidates: [] }).ok, false)
 })
 
-test('prompt section includes rules and scene catalog, and is empty when disabled or without scenes', () => {
+test('prompt section includes rules and scene catalog, and is empty when disabled', () => {
   const prompt = buildPromptSection(SCENES, { enabled: true })
   assert.match(prompt, /recognize_intent/)
   assert.match(prompt, /id: bind_contract_credit/)
@@ -178,7 +182,7 @@ test('prompt section includes rules and scene catalog, and is empty when disable
   assert.match(prompt, /amount \(number, required\)/)
   assert.match(prompt, /Never force a match/)
   assert.equal(buildPromptSection(SCENES, { enabled: false }), '')
-  assert.equal(buildPromptSection([], { enabled: true }), '')
+  assert.match(buildPromptSection([], { enabled: true }), /no scenes configured yet/)
 })
 
 test('formatResult renders recognized candidates with params and missing fields', () => {
@@ -204,6 +208,7 @@ const TEMPLATED_SCENES = [
       { name: 'urgent', type: 'boolean', required: false, description: '' },
     ],
     template: "UPDATE credit_limit SET contract_no = {{contractNo}}, amount = {{amount}}, urgent = {{urgent}} WHERE credit_no = {{creditNo}}",
+    solution: '1. Check contract {{contractNo}} exists.\n2. Bind it to credit limit {{creditNo}} for amount {{amount}} (urgent={{urgent}}).',
   },
   {
     id: 'note_only',
@@ -298,7 +303,7 @@ test('formatResult and prompt describe SQL as display-only and forbid model-writ
   const rendered = formatResult(result.value)
   assert.match(rendered, /Generated SQL \(display only, NOT executed\)/)
   assert.match(rendered, /UPDATE credit_limit SET contract_no = 'CON-1'/)
-  assert.match(rendered, /never write, rewrite, or complete SQL yourself/)
+  assert.match(rendered, /never write, rewrite, or complete SQL or solution steps yourself/)
 
   const partial = validateSubmission(TEMPLATED_SCENES, {
     candidates: [{ sceneId: 'bind_contract_credit', reason: 'Bind.', params: { contractNo: 'CON-1' } }],
@@ -307,8 +312,147 @@ test('formatResult and prompt describe SQL as display-only and forbid model-writ
   assert.match(partialText, /SQL not generated: missing template parameters: amount, urgent, creditNo/)
 
   const prompt = buildPromptSection(TEMPLATED_SCENES, { enabled: true })
-  assert.match(prompt, /Never write, rewrite, or complete SQL yourself/)
+  assert.match(prompt, /Never write, rewrite, or complete SQL or solution steps yourself/)
   assert.match(prompt, /never executed by this plugin/)
+})
+
+test('renderSolutionTemplate substitutes raw values without quoting and reports missing params', () => {
+  const scene = normalizeScenes(TEMPLATED_SCENES)[0]
+  const rendered = renderSolutionTemplate(scene.solution, scene, {
+    contractNo: "CON'1",
+    creditNo: 'CRE-1',
+    amount: 500,
+    urgent: true,
+  })
+  assert.equal(rendered.error, undefined)
+  assert.deepEqual(rendered.missing, [])
+  assert.equal(
+    rendered.text,
+    "1. Check contract CON'1 exists.\n2. Bind it to credit limit CRE-1 for amount 500 (urgent=true).",
+  )
+
+  const partial = renderSolutionTemplate(scene.solution, scene, { contractNo: 'CON-1', creditNo: 'CRE-1' })
+  assert.equal(partial.text, undefined)
+  assert.deepEqual(partial.missing, ['amount', 'urgent'])
+
+  const unknown = renderSolutionTemplate('Step {{contractNo}} {{nope}}', scene, { contractNo: 'CON-1' })
+  assert.equal(unknown.text, undefined)
+  assert.match(unknown.error, /undefined parameter\(s\): nope/)
+})
+
+test('validateSubmission adds solution text and reports solutionMissing when incomplete', () => {
+  const complete = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{
+      sceneId: 'bind_contract_credit',
+      reason: 'Bind.',
+      params: { contractNo: 'CON-1', creditNo: 'CRE-1', amount: 100, urgent: false },
+    }],
+  })
+  assert.equal(complete.ok, true)
+  const candidate = complete.value.candidates[0]
+  assert.match(candidate.solution, /Bind it to credit limit CRE-1 for amount 100/)
+  assert.equal(candidate.solutionMissing, undefined)
+
+  const partial = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{ sceneId: 'bind_contract_credit', reason: 'Bind.', params: { contractNo: 'CON-1', creditNo: 'CRE-1' } }],
+  })
+  assert.equal(partial.value.candidates[0].solution, undefined)
+  assert.deepEqual(partial.value.candidates[0].solutionMissing, ['amount', 'urgent'])
+
+  const rendered = formatResult(complete.value)
+  assert.match(rendered, /Solution \/ steps \(display only, NOT executed\):/)
+  const partialText = formatResult(partial.value)
+  assert.match(partialText, /Solution not rendered: missing parameters: amount, urgent/)
+})
+
+const VALID_DRAFT = {
+  id: 'new_scene',
+  name: 'New scene',
+  purpose: 'Does something.',
+  whenToUse: 'When the user asks for the new thing.',
+  params: [
+    { name: 'orderNo', type: 'string', required: true, description: 'Order number' },
+    { name: 'amount', type: 'number', required: false, description: 'Amount' },
+  ],
+  template: 'UPDATE orders SET amount = {{amount}} WHERE order_no = {{orderNo}}',
+  solution: '1. Find order {{orderNo}}.\n2. Update amount to {{amount}}.',
+}
+
+test('validateSceneDraft accepts a valid draft and normalizes it', () => {
+  const result = validateSceneDraft(VALID_DRAFT, SCENES)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, VALID_DRAFT)
+
+  const minimal = validateSceneDraft({ id: 'x', name: 'X', purpose: 'p', whenToUse: 'w', params: [] }, SCENES)
+  assert.equal(minimal.ok, true)
+  assert.equal(minimal.value.template, '')
+  assert.equal(minimal.value.solution, '')
+})
+
+test('validateSceneDraft rejects invalid ids, duplicates, params, and placeholders', () => {
+  const duplicate = validateSceneDraft({ ...VALID_DRAFT, id: 'bind_contract_credit' }, SCENES)
+  assert.equal(duplicate.ok, false)
+  assert.match(duplicate.errors.join(' '), /already exists/)
+
+  const badId = validateSceneDraft({ ...VALID_DRAFT, id: 'has space' }, SCENES)
+  assert.equal(badId.ok, false)
+  assert.match(badId.errors.join(' '), /may contain only/)
+
+  const missingFields = validateSceneDraft({ id: 'x', name: '', purpose: '', whenToUse: '', params: [] }, SCENES)
+  assert.equal(missingFields.ok, false)
+  assert.equal(missingFields.errors.length >= 3, true)
+
+  const badParams = validateSceneDraft({
+    ...VALID_DRAFT,
+    params: [
+      { name: 'a', type: 'string', required: true },
+      { name: 'a', type: 'number', required: false },
+      { name: 'bad name', type: 'weird', required: false },
+    ],
+  }, SCENES)
+  assert.equal(badParams.ok, false)
+  const joined = badParams.errors.join(' ')
+  assert.match(joined, /duplicated/)
+  assert.match(joined, /cannot contain spaces/)
+  assert.match(joined, /type must be one of/)
+
+  const unknownTemplate = validateSceneDraft({ ...VALID_DRAFT, template: 'UPDATE t SET a = {{nope}}' }, SCENES)
+  assert.equal(unknownTemplate.ok, false)
+  assert.match(unknownTemplate.errors.join(' '), /SQL template references undefined parameter "nope"/)
+
+  const quotedTemplate = validateSceneDraft({ ...VALID_DRAFT, template: "UPDATE t SET a = '{{orderNo}}'" }, SCENES)
+  assert.equal(quotedTemplate.ok, false)
+  assert.match(quotedTemplate.errors.join(' '), /must not wrap placeholder "orderNo" in single quotes/)
+
+  const unknownSolution = validateSceneDraft({ ...VALID_DRAFT, solution: 'Use {{nope}}' }, SCENES)
+  assert.equal(unknownSolution.ok, false)
+  assert.match(unknownSolution.errors.join(' '), /Solution text references undefined parameter "nope"/)
+
+  const quotedSolution = validateSceneDraft({ ...VALID_DRAFT, solution: "Use '{{orderNo}}'" }, SCENES)
+  assert.equal(quotedSolution.ok, true)
+})
+
+test('formatSceneDraft shows the draft, is marked not saved, and asks for confirmation', () => {
+  const draft = validateSceneDraft(VALID_DRAFT, SCENES).value
+  const text = formatSceneDraft(draft)
+  assert.match(text, /NOT saved yet/)
+  assert.match(text, /Scene id: new_scene/)
+  assert.match(text, /orderNo \(string, required\) — Order number/)
+  assert.match(text, /UPDATE orders SET amount = \{\{amount\}\}/)
+  assert.match(text, /Find order \{\{orderNo\}\}/)
+  assert.match(text, /Call save_scene only after the user explicitly confirms/)
+})
+
+test('prompt explains scene proposal and confirmation, and is non-empty without scenes', () => {
+  const emptyPrompt = buildPromptSection([], { enabled: true })
+  assert.match(emptyPrompt, /no scenes configured yet/)
+  assert.match(emptyPrompt, /propose_scene/)
+  assert.match(emptyPrompt, /only after the user explicitly confirms/)
+
+  const prompt = buildPromptSection(SCENES, { enabled: true })
+  assert.match(prompt, /When `recognize_intent` returns unrecognized/)
+  assert.match(prompt, /approval dialog/)
+  assert.equal(buildPromptSection([], { enabled: false }), '')
 })
 
 test('example preset file and client-embedded preset agree on scene ids', async () => {
