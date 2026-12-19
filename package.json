@@ -1,0 +1,99 @@
+{
+  "name": "dsh-plugin-intent-recognition",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness plugin: map a user's natural-language request to a configured scene and its parameters using the built-in DSH model, with local rule validation.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "presets",
+    "docs/DETAIL.md",
+    "docs/DETAIL.zh.md",
+    "docs/preview.svg",
+    "docs/DSH意图识别插件展望.md",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "intent-recognition",
+    "scene-matching"
+  ],
+  "license": "MIT",
+  "author": "duoxu1203",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DUOXU1203/dsh-plugin-intent-recognition.git"
+  },
+  "homepage": "https://github.com/DUOXU1203/dsh-plugin-intent-recognition#readme",
+  "bugs": {
+    "url": "https://github.com/DUOXU1203/dsh-plugin-intent-recognition/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "scripts": {
+    "test": "node --test test/core.test.mjs test/client.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/core.js"
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/schemastery": ">=3.18.2 <4",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-settings": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.2-rc.5 <0.3.0-0",
+    "react": "^18.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": { "optional": true },
+    "@deepseek-ai/dsh-system-prompt": { "optional": true },
+    "@deepseek-ai/dsh-tools": { "optional": true },
+    "@deepseek-ai/schemastery": { "optional": true },
+    "@deepseek-ai/dsh-client-locale": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-settings": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-plugin-manager": { "optional": true },
+    "@deepseek-ai/dsh-client-ui-renderer": { "optional": true },
+    "react": { "optional": true }
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+    }
+  }
+}

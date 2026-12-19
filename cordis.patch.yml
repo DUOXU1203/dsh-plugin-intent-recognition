@@ -1,0 +1,7 @@
+# dsh-plugin-intent-recognition
+# Adds a "scene navigator" plugin row: fixed recognition rules in the system
+# prompt plus a `recognize_intent` tool that validates the model's structured
+# submission against the scenes configured on the plugin page.
+- insert:
+    - id: dsh-intent-recognition
+      name: dsh-plugin-intent-recognition

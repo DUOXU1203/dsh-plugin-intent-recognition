@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Intent recognition",
+    "description": "Map a natural-language request to a scene you configure, using the built-in DSH model. Configure scene names, when to choose them, and their parameters on the Plugins page; the model submits candidate scenes and extracted parameters, and local rules check scene ids, parameter names and types, and missing required fields before anything is shown. Recognition only: it does not generate SQL or plans, does not execute operations, and never calls an external model service. When on, the recognition rules are added to every conversation's system prompt.",
+    "detail": "docs/DETAIL.md"
+  }
+}

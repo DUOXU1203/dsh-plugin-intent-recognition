@@ -1,0 +1,35 @@
+{
+  "scenes": [
+    {
+      "id": "bind_contract_credit",
+      "name": "Bind contract to credit limit",
+      "purpose": "Bind an existing contract to an existing credit limit record.",
+      "whenToUse": "Use when the user asks to bind or link a contract to a credit limit record.",
+      "params": [
+        { "name": "contractNo", "type": "string", "required": true, "description": "Contract number, e.g. CON-001" },
+        { "name": "creditNo", "type": "string", "required": true, "description": "Credit limit number, e.g. CRE-001" }
+      ]
+    },
+    {
+      "id": "create_credit_limit",
+      "name": "Create credit limit",
+      "purpose": "Create a new credit limit record for a customer.",
+      "whenToUse": "Use when the user asks to create, add, or open a new credit limit.",
+      "params": [
+        { "name": "customerName", "type": "string", "required": true, "description": "Customer name" },
+        { "name": "amount", "type": "number", "required": true, "description": "Credit limit amount" },
+        { "name": "currency", "type": "string", "required": false, "description": "Currency code, e.g. CNY or USD" }
+      ]
+    },
+    {
+      "id": "revoke_credit_limit",
+      "name": "Revoke credit limit",
+      "purpose": "Revoke an active credit limit record.",
+      "whenToUse": "Use when the user asks to revoke, cancel, or deactivate a credit limit.",
+      "params": [
+        { "name": "creditNo", "type": "string", "required": true, "description": "Credit limit number, e.g. CRE-001" },
+        { "name": "reason", "type": "string", "required": false, "description": "Reason for revoking" }
+      ]
+    }
+  ]
+}
