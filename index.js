@@ -49,6 +49,8 @@ const SceneSchema = z.object({
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
   scenes: z.array(SceneSchema).default([]).volatile(),
+  // Session ids where /intent off disabled the plugin; persisted per profile.
+  disabledSessions: z.array(z.string()).default([]).volatile(),
 })
 
 function readVolatile(value, fallback) {
@@ -60,10 +62,23 @@ function readVolatile(value, fallback) {
 }
 
 function currentConfig(config) {
+  const disabled = readVolatile(config.disabledSessions, [])
   return {
     enabled: readVolatile(config.enabled, true) !== false,
     scenes: normalizeScenes(readVolatile(config.scenes, [])),
+    disabledSessions: Array.isArray(disabled) ? disabled.filter(id => typeof id === 'string' && id !== '') : [],
   }
+}
+
+function sessionIdOf(agent) {
+  if (agent === null || typeof agent !== 'object') return ''
+  const id = agent.id !== undefined ? agent.id : agent.session !== null && typeof agent.session === 'object' ? agent.session.id : undefined
+  return typeof id === 'string' ? id : ''
+}
+
+function sessionDisabled(config, agent) {
+  const id = sessionIdOf(agent)
+  return id !== '' && currentConfig(config).disabledSessions.includes(id)
 }
 
 function createRecognizeTool(getConfig) {
@@ -336,45 +351,111 @@ export function apply(ctx, config) {
 
   // Fixed recognition rules plus the live scene catalog. The text provider is
   // evaluated at every assembly; returning '' contributes nothing, which hides
-  // the rules while the plugin is disabled.
+  // the rules while the plugin is disabled or for a session turned off by
+  // /intent off.
   ctx.effect(
     () =>
       ctx.systemPrompt.section({
         name: 'dsh-intent-recognition:rules',
         order: 950,
         interpolate: false,
-        text: () => {
+        text: context => {
           const { enabled, scenes } = currentConfig(config)
+          if (!enabled) return ''
+          if (context && context.agent && sessionDisabled(config, context.agent)) return ''
           return buildPromptSection(scenes, { enabled })
         },
       }),
     'dsh-intent-recognition: system prompt section',
   )
 
-  // Recognize intent while the plugin is enabled and at least one scene exists.
+  // Recognize intent while the plugin is enabled, this session is not turned
+  // off, and at least one scene exists.
   const recognizeTool = createRecognizeTool(() => currentConfig(config))
   ctx.effect(
     () =>
       ctx.tools.register(recognizeTool, {
-        when: () => {
+        when: ({ agent } = {}) => {
           const { enabled, scenes } = currentConfig(config)
-          return enabled && scenes.length > 0
+          if (!enabled || sessionDisabled(config, agent)) return false
+          return scenes.length > 0
         },
       }),
     'dsh-intent-recognition: recognize_intent tool',
   )
 
-  // Scene creation tools are available whenever the plugin is enabled.
+  // Scene creation tools are available whenever the plugin is enabled and the
+  // session is not turned off.
   const proposeTool = createProposeSceneTool(() => currentConfig(config))
   const saveTool = createSaveSceneTool(() => currentConfig(config), () => settingsService)
   ctx.effect(
-    () => ctx.tools.register(proposeTool, { when: () => currentConfig(config).enabled }),
+    () => ctx.tools.register(proposeTool, {
+      when: ({ agent } = {}) => currentConfig(config).enabled && !sessionDisabled(config, agent),
+    }),
     'dsh-intent-recognition: propose_scene tool',
   )
   ctx.effect(
-    () => ctx.tools.register(saveTool, { when: () => currentConfig(config).enabled }),
+    () => ctx.tools.register(saveTool, {
+      when: ({ agent } = {}) => currentConfig(config).enabled && !sessionDisabled(config, agent),
+    }),
     'dsh-intent-recognition: save_scene tool',
   )
+
+  // /intent [on|off|status] toggles the plugin for the receiving session only.
+  ctx.inject(['commands'], (commandCtx) => {
+    commandCtx.effect(
+      () => commandCtx.commands.register({
+        name: 'intent',
+        description: 'Turn intent recognition on or off for this session',
+        input: { hint: '[on|off|status]' },
+        handler: async ({ agent, rawInput }) => {
+          const sessionId = sessionIdOf(agent)
+          if (sessionId === '') {
+            return { kind: 'error', text: '无法确定当前会话 ID，意图识别设置未更改。' }
+          }
+          const action = typeof rawInput === 'string' ? rawInput.trim().toLowerCase() : ''
+          const { enabled, disabledSessions } = currentConfig(config)
+          const isDisabled = disabledSessions.includes(sessionId)
+          if (action === '' || action === 'status') {
+            return {
+              kind: 'success',
+              text: `意图识别：全局${enabled ? '已开启' : '已关闭'}；本会话${isDisabled ? '已关闭' : '已开启'}。使用 /intent off 或 /intent on 仅切换本会话（Intent recognition ${enabled ? 'enabled' : 'disabled'} globally; ${isDisabled ? 'disabled' : 'enabled'} for this session).`,
+            }
+          }
+          if (action !== 'on' && action !== 'off') {
+            return { kind: 'error', text: `用法：/intent [on|off|status]（收到 "${rawInput.trim()}"）` }
+          }
+          const wantDisabled = action === 'off'
+          if (isDisabled === wantDisabled) {
+            return {
+              kind: 'success',
+              text: wantDisabled ? '意图识别在本会话已经是关闭状态。' : '意图识别在本会话已经是开启状态。',
+            }
+          }
+          const settings = settingsService
+          if (settings === null || settings === undefined) {
+            return { kind: 'error', text: '无法保存会话开关：当前 profile 的设置服务不可用。' }
+          }
+          const next = wantDisabled
+            ? [...disabledSessions, sessionId]
+            : disabledSessions.filter(id => id !== sessionId)
+          try {
+            await settings.mutate(ROW_ID, [{ op: 'set', path: ['disabledSessions'], value: next }])
+          } catch (error) {
+            const detail = error && typeof error.message === 'string' ? error.message : String(error)
+            return { kind: 'error', text: `无法保存会话开关：${detail}` }
+          }
+          return {
+            kind: 'success',
+            text: wantDisabled
+              ? '意图识别已在本会话关闭，其它会话不受影响。恢复请执行 /intent on。'
+              : '意图识别已在本会话重新开启。',
+          }
+        },
+      }),
+      'dsh-intent-recognition: /intent command',
+    )
+  })
 
   // Require explicit user approval before save_scene writes configuration.
   ctx.on('tools/pre-execute', async (exec, next) => {

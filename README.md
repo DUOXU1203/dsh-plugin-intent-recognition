@@ -14,6 +14,7 @@ DeepSeek Harness（DSH）的“场景导航员”插件：用 DSH 自带的模�
 - **未识别时引导创建场景**：识别不到场景时，模型可调用 `propose_scene` 提交新场景草稿（ID、名称、用途、适用条件、参数、SQL 模板、解决方案），展示给你确认；你明确确认后，再调用 `save_scene` 保存——保存时还会弹出 DSH 审批对话框，批准后场景立即生效，可在配置页继续编辑。
 - **无业务绑定**：插件本体不带业务场景，换一套场景表即可复用到别的团队；示例预设只是 3 个通用虚构场景。
 - **一键开关**：可在插件页关闭识别，关闭后不向系统提示词加入规则，也不提供识别/建场景工具。
+- **按会话开关**：在任意会话输入 `/intent off` 只关闭该会话的识别规则和工具，`/intent on` 恢复，`/intent status` 查看状态；状态保存在 profile 中，重启后仍有效，其它会话不受影响。
 
 ## 安装
 
@@ -22,7 +23,7 @@ DeepSeek Harness（DSH）的“场景导航员”插件：用 DSH 自带的模�
 从 GitHub 安装（纯 JS，无需构建脚本，建议锁定版本标签）：
 
 ```sh
-dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.3.0
+dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.4.0
 ```
 
 或在 DSH 桌面端的 **插件** 页选择 **添加插件** → 本地插件目录，选中本仓库目录。
@@ -62,6 +63,16 @@ dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognitio
 ### 3. 未识别时创建新场景
 
 未识别到场景时，模型可以调用 `propose_scene` 生成新场景草稿并展示给你，包括场景 ID、名称、用途、适用条件、参数表、SQL 模板草稿和解决方案草稿。你回复确认保存后，模型调用 `save_scene`，DSH 会弹出审批对话框请你再次确认；批准后场景写入配置并立即生效，之后可在配置页修改。拒绝或取消则不会保存。
+
+### 4. 按会话关闭 / 开启
+
+在某个会话的输入框输入斜杠命令（不会发给模型）：
+
+- `/intent off`：仅在本会话关闭插件——该会话不再注入识别规则，也不提供 `recognize_intent` / `propose_scene` / `save_scene` 工具
+- `/intent on`：在本会话重新开启
+- `/intent status`：查看全局开关和本会话状态
+
+关闭状态按会话 ID 保存在本插件配置的 `disabledSessions` 中，DSH 重启后仍有效；其它会话不受影响。插件页的“启用意图识别”开关仍控制全局开关。
 
 ## 设计边界
 

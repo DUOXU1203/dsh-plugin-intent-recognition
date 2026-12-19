@@ -14,6 +14,7 @@ A "scene navigator" plugin for DeepSeek Harness (DSH): use the built-in DSH mode
 - **Create a scene when nothing matches**: the model can submit a new-scene draft with `propose_scene` (id, name, purpose, when to use, parameters, SQL template, solution text) and show it to you. After you explicitly confirm, `save_scene` saves it; DSH also shows an approval dialog. Once approved, the scene is active immediately and editable on the plugin page.
 - **No business coupling**: the package ships no business scenes; replace the scenario table to reuse it for another team. The bundled preset is three generic fictional scenes.
 - **One switch**: disable recognition on the plugin page; then no rules are added to the prompt and no recognition or scene-creation tools are offered.
+- **Per-session switch**: type `/intent off` in any session to disable the rules and tools for that session only, `/intent on` to re-enable, `/intent status` to check. The state is stored per profile and survives restarts; other sessions are unaffected.
 
 ## Install
 
@@ -22,7 +23,7 @@ Requires DSH `0.2.2-rc.5` or newer (`<0.3.0`).
 From GitHub (plain JS, no build script; pin a release tag):
 
 ```sh
-dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.3.0
+dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.4.0
 ```
 
 Or in the DSH desktop app: **Plugins** → **Add plugin** → local plugin directory, and select this repository directory.
@@ -62,6 +63,16 @@ The model calls the recognition tool, and after local validation the plugin retu
 ### 3. Create a scene when nothing matches
 
 When nothing is recognized, the model can call `propose_scene` to produce a draft (scene id, name, purpose, when to use, parameters, SQL template, solution text) and show it to you. After you explicitly confirm, the model calls `save_scene`; DSH shows an approval dialog. When approved, the scene is written to configuration and active immediately; you can edit it on the plugin page afterwards. Declining or cancelling saves nothing.
+
+### 4. Turn off / on per session
+
+Type these slash commands in a session's composer (they are not sent to the model):
+
+- `/intent off`: disable the plugin for this session only — no rules are injected and `recognize_intent` / `propose_scene` / `save_scene` are not offered in it
+- `/intent on`: re-enable it for this session
+- `/intent status`: show the global switch and this session's state
+
+The disabled state is stored by session id in this plugin's `disabledSessions` config field and survives DSH restarts; other sessions are unaffected. The "Enable intent recognition" switch on the plugin page remains the global switch.
 
 ## Boundaries
 

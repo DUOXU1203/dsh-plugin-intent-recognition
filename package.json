@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-intent-recognition",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DeepSeek Harness plugin: map a user's natural-language request to a configured scene and its parameters using the built-in DSH model, with local rule validation.",
   "type": "module",
   "main": "./index.js",
