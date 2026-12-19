@@ -16,19 +16,13 @@ A "scene navigator" plugin for DeepSeek Harness (DSH): use the built-in DSH mode
 
 Requires DSH `0.2.2-rc.5` or newer (`<0.3.0`).
 
-From npm:
+From GitHub (plain JS, no build script; pin a release tag):
 
 ```sh
-dsh plugin --profile <profile> add dsh-plugin-intent-recognition
+dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.1.0
 ```
 
 Or in the DSH desktop app: **Plugins** → **Add plugin** → local plugin directory, and select this repository directory.
-
-From GitHub source (plain JS, no build script):
-
-```sh
-dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition
-```
 
 After installing, make sure the plugin row is enabled and open a **new session**.
 

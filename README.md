@@ -16,19 +16,13 @@ DeepSeek Harness（DSH）的“场景导航员”插件：用 DSH 自带的模�
 
 要求 DSH `0.2.2-rc.5` 及以上（`<0.3.0`）。
 
-从 npm 安装：
+从 GitHub 安装（纯 JS，无需构建脚本，建议锁定版本标签）：
 
 ```sh
-dsh plugin --profile <profile> add dsh-plugin-intent-recognition
+dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.1.0
 ```
 
 或在 DSH 桌面端的 **插件** 页选择 **添加插件** → 本地插件目录，选中本仓库目录。
-
-从 GitHub 源码安装（纯 JS，无需构建脚本）：
-
-```sh
-dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition
-```
 
 安装后确认插件行处于启用状态，并打开一个**新会话**使用。
 
