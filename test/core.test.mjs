@@ -5,13 +5,16 @@ import {
   MAX_CANDIDATES,
   buildPromptSection,
   formatResult,
+  formatSceneDefinition,
   formatSceneDraft,
+  formatSceneUpdatePreview,
   normalizeScenes,
   renderSolutionTemplate,
   renderSqlTemplate,
   sqlLiteral,
   templatePlaceholders,
   validateSceneDraft,
+  validateSceneUpdate,
   validateSubmission,
 } from '../lib/core.js'
 
@@ -453,6 +456,119 @@ test('prompt explains scene proposal and confirmation, and is non-empty without 
   assert.match(prompt, /When `recognize_intent` returns unrecognized/)
   assert.match(prompt, /approval dialog/)
   assert.equal(buildPromptSection([], { enabled: false }), '')
+})
+
+test('validateSceneUpdate updates only provided fields and reports changed fields', () => {
+  const result = validateSceneUpdate({
+    sceneId: 'bind_contract_credit',
+    changes: { name: '绑定合同授信', solution: 'New steps for {{contractNo}}' },
+  }, TEMPLATED_SCENES)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value.changedFields.sort(), ['name', 'solution'])
+  const scene = result.value.scene
+  assert.equal(scene.id, 'bind_contract_credit')
+  assert.equal(scene.name, '绑定合同授信')
+  assert.equal(scene.purpose, 'Bind.')
+  assert.equal(scene.template, TEMPLATED_SCENES[0].template)
+  assert.equal(scene.solution, 'New steps for {{contractNo}}')
+  assert.equal(scene.params.length, 4)
+
+  const normalized = validateSceneDraft({ ...scene, id: 'another' }, []).value
+  assert.deepEqual(scene, { ...normalized, id: 'bind_contract_credit' })
+})
+
+test('validateSceneUpdate validates params, placeholders, and conflicts against the merged scene', () => {
+  const missingScene = validateSceneUpdate({ sceneId: 'nope', changes: { name: 'x' } }, TEMPLATED_SCENES)
+  assert.equal(missingScene.ok, false)
+  assert.match(missingScene.errors.join(' '), /does not exist/)
+  assert.match(missingScene.errors.join(' '), /bind_contract_credit/)
+
+  const unknownField = validateSceneUpdate({ sceneId: 'bind_contract_credit', changes: { id: 'new_id' } }, TEMPLATED_SCENES)
+  assert.equal(unknownField.ok, false)
+  assert.match(unknownField.errors.join(' '), /not an updatable field/)
+
+  const noFields = validateSceneUpdate({ sceneId: 'bind_contract_credit', changes: {} }, TEMPLATED_SCENES)
+  assert.equal(noFields.ok, false)
+  assert.match(noFields.errors.join(' '), /No fields provided/)
+
+  const noop = validateSceneUpdate({ sceneId: 'bind_contract_credit', changes: { name: TEMPLATED_SCENES[0].name } }, TEMPLATED_SCENES)
+  assert.equal(noop.ok, false)
+  assert.match(noop.errors.join(' '), /No effective changes/)
+
+  const emptyName = validateSceneUpdate({ sceneId: 'bind_contract_credit', changes: { name: '  ' } }, TEMPLATED_SCENES)
+  assert.equal(emptyName.ok, false)
+  assert.match(emptyName.errors.join(' '), /changes.name must be a non-empty string/)
+
+  // Removing a parameter still referenced by the existing SQL template is rejected.
+  const removeParam = validateSceneUpdate({
+    sceneId: 'bind_contract_credit',
+    changes: { params: [{ name: 'contractNo', type: 'string', required: true }] },
+  }, TEMPLATED_SCENES)
+  assert.equal(removeParam.ok, false)
+  assert.match(removeParam.errors.join(' '), /SQL template references undefined parameter "creditNo"/)
+
+  // New template referencing a parameter that does not exist yet, published together with new params, is accepted.
+  const addParamTemplate = validateSceneUpdate({
+    sceneId: 'bind_contract_credit',
+    changes: {
+      params: [
+        { name: 'contractNo', type: 'string', required: true },
+        { name: 'note', type: 'string', required: false },
+      ],
+      template: 'UPDATE t SET note = {{note}} WHERE c = {{contractNo}}',
+      solution: 'Handle {{contractNo}} with note {{note}}',
+    },
+  }, TEMPLATED_SCENES)
+  assert.equal(addParamTemplate.ok, true)
+  assert.deepEqual(addParamTemplate.value.changedFields.sort(), ['params', 'solution', 'template'])
+
+  // Quoted SQL placeholder rejected; quoted solution placeholder allowed.
+  const quotedSql = validateSceneUpdate({
+    sceneId: 'bind_contract_credit',
+    changes: { template: "UPDATE t SET c = '{{contractNo}}'" },
+  }, TEMPLATED_SCENES)
+  assert.equal(quotedSql.ok, false)
+  assert.match(quotedSql.errors.join(' '), /must not wrap placeholder "contractNo" in single quotes/)
+
+  const quotedSolution = validateSceneUpdate({
+    sceneId: 'bind_contract_credit',
+    changes: { solution: "Use '{{contractNo}}'" },
+  }, TEMPLATED_SCENES)
+  assert.equal(quotedSolution.ok, true)
+
+  const invalidParams = validateSceneUpdate({
+    sceneId: 'bind_contract_credit',
+    changes: { params: [{ name: 'a', type: 'bad', required: true }, { name: 'a', type: 'string', required: true }] },
+  }, TEMPLATED_SCENES)
+  assert.equal(invalidParams.ok, false)
+  const joined = invalidParams.errors.join(' ')
+  assert.match(joined, /type must be one of/)
+  assert.match(joined, /duplicated/)
+})
+
+test('formatSceneDefinition and formatSceneUpdatePreview show full scene and confirmation instructions', () => {
+  const scene = normalizeScenes(TEMPLATED_SCENES)[0]
+  const definition = formatSceneDefinition(scene)
+  assert.match(definition, /Current scene definition:/)
+  assert.match(definition, /contractNo \(string, required\)/)
+  assert.match(definition, /UPDATE credit_limit SET contract_no/)
+  assert.match(definition, /Check contract \{\{contractNo\}\} exists/)
+  assert.match(definition, /scene id cannot be changed/)
+
+  const preview = formatSceneUpdatePreview({ ...scene, name: 'Renamed' }, ['name'])
+  assert.match(preview, /NOT saved yet/)
+  assert.match(preview, /Changed fields: name/)
+  assert.match(preview, /Scene name: Renamed/)
+  assert.match(preview, /save_scene_update only after the user explicitly confirms/)
+})
+
+test('prompt explains adjusting an existing scene through get_scene / propose_scene_update / save_scene_update', () => {
+  const prompt = buildPromptSection(SCENES, { enabled: true })
+  assert.match(prompt, /Adjusting an existing scene:/)
+  assert.match(prompt, /get_scene/)
+  assert.match(prompt, /propose_scene_update/)
+  assert.match(prompt, /save_scene_update/)
+  assert.match(prompt, /scene id cannot be changed/i)
 })
 
 test('example preset file and client-embedded preset agree on scene ids', async () => {

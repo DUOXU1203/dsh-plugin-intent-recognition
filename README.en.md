@@ -12,6 +12,7 @@ A "scene navigator" plugin for DeepSeek Harness (DSH): use the built-in DSH mode
 - **Optional SQL template per scene (display only)**: each scene may carry an SQL template with `{{param}}` placeholders; when every referenced value is present, the plugin fills the template locally (strings are quoted and escaped; numbers and booleans are emitted as-is) and returns the SQL for review. The model never writes SQL, and the plugin never executes SQL or connects to a database.
 - **Optional solution / steps text (display only)**: each scene may carry solution text with `{{param}}` placeholders; values are substituted as plain text in the result.
 - **Create a scene when nothing matches**: the model can submit a new-scene draft with `propose_scene` (id, name, purpose, when to use, parameters, SQL template, solution text) and show it to you. After you explicitly confirm, `save_scene` saves it; DSH also shows an approval dialog. Once approved, the scene is active immediately and editable on the plugin page.
+- **Adjust an existing scene in chat**: to rename a scene or change its when-to-use, parameters, SQL template, or solution text, the model reads the current definition with `get_scene`, shows a proposed update with `propose_scene_update`, and saves it with `save_scene_update` only after your explicit confirmation and DSH approval. The scene id is immutable.
 - **No business coupling**: the package ships no business scenes; replace the scenario table to reuse it for another team. The bundled preset is three generic fictional scenes.
 - **One switch**: disable recognition on the plugin page; then no rules are added to the prompt and no recognition or scene-creation tools are offered.
 - **Per-session switch**: type `/intent off` in any session to disable the rules and tools for that session only, `/intent on` to re-enable, `/intent status` to check. The state is stored per profile and survives restarts; other sessions are unaffected.
@@ -23,7 +24,7 @@ Requires DSH `0.2.2-rc.5` or newer (`<0.3.0`).
 From GitHub (plain JS, no build script; pin a release tag):
 
 ```sh
-dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.4.0
+dsh plugin --profile <profile> add github:DUOXU1203/dsh-plugin-intent-recognition#v0.5.0
 ```
 
 Or in the DSH desktop app: **Plugins** → **Add plugin** → local plugin directory, and select this repository directory.
@@ -64,7 +65,15 @@ The model calls the recognition tool, and after local validation the plugin retu
 
 When nothing is recognized, the model can call `propose_scene` to produce a draft (scene id, name, purpose, when to use, parameters, SQL template, solution text) and show it to you. After you explicitly confirm, the model calls `save_scene`; DSH shows an approval dialog. When approved, the scene is written to configuration and active immediately; you can edit it on the plugin page afterwards. Declining or cancelling saves nothing.
 
-### 4. Turn off / on per session
+### 4. Adjust an existing scene in chat
+
+For example:
+
+> Make `contract_num` required in the "Bind contract to credit limit" scene, and add a time condition to its SQL template
+
+The model reads the current definition with `get_scene` and returns a proposed update with `propose_scene_update` (changed fields plus the complete updated scene). After you explicitly confirm, it calls `save_scene_update`; DSH shows an approval dialog. Once approved, the update is active immediately and editable on the plugin page. Only the fields you asked for change; `changes.params`, when provided, replaces the whole parameter list; the scene id cannot be changed. Declining or cancelling changes nothing.
+
+### 5. Turn off / on per session
 
 Type these slash commands in a session's composer (they are not sent to the model):
 
@@ -76,7 +85,7 @@ The disabled state is stored by session id in this plugin's `disabledSessions` c
 
 ## Boundaries
 
-- Maps a request to scenes, extracts parameters, reports missing fields, and optionally renders SQL text and solution text from your configured templates for review. New scenes are only saved through draft → explicit user confirmation → DSH approval dialog.
+- Maps a request to scenes, extracts parameters, reports missing fields, and optionally renders SQL text and solution text from your configured templates for review. Creating new scenes and updating existing scenes are only saved through draft → explicit user confirmation → DSH approval dialog.
 - **Never executes SQL**: no database connection, no statements run; generated SQL is text shown to a person.
 - **The model never writes SQL for existing scenes**: for existing scenes, SQL and solution text come only from your configured templates and type-validated parameter values. For a new scene, the model drafts the SQL template/solution, which takes effect only after you confirm and approve saving in the DSH dialog.
 - Templates reference parameters only through placeholders; single quotes in string values are escaped (`'` → `''`). Template SQL itself is not parsed or rewritten.

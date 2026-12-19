@@ -16,9 +16,12 @@ import z from '@deepseek-ai/schemastery'
 import {
   buildPromptSection,
   formatResult,
+  formatSceneDefinition,
   formatSceneDraft,
+  formatSceneUpdatePreview,
   normalizeScenes,
   validateSceneDraft,
+  validateSceneUpdate,
   validateSubmission,
 } from './lib/core.js'
 
@@ -222,37 +225,203 @@ function sceneDraftParameters() {
   }
 }
 
+const sceneObjectOutputSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    id: { type: 'string' },
+    name: { type: 'string' },
+    purpose: { type: 'string' },
+    whenToUse: { type: 'string' },
+    params: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          name: { type: 'string' },
+          type: { type: 'string' },
+          required: { type: 'boolean' },
+          description: { type: 'string' },
+        },
+      },
+    },
+    template: { type: 'string' },
+    solution: { type: 'string' },
+  },
+}
+
 const sceneDraftOutputSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
     status: { type: 'string', enum: ['proposed'] },
-    scene: {
+    scene: sceneObjectOutputSchema,
+  },
+}
+
+function sceneUpdateParameters() {
+  const placeholderHint =
+    'Optional. Use {{parameterName}} placeholders that reference parameters defined for the resulting scene.'
+  return {
+    sceneId: {
+      type: 'string',
+      required: true,
+      description: 'Exact id of the existing scene to update. The scene id cannot be changed.',
+    },
+    changes: {
       type: 'object',
+      required: true,
       additionalProperties: false,
+      description: 'Only the fields to modify; omitted fields keep their current value.',
       properties: {
-        id: { type: 'string' },
-        name: { type: 'string' },
-        purpose: { type: 'string' },
-        whenToUse: { type: 'string' },
+        name: { type: 'string', description: 'New scene name.' },
+        purpose: { type: 'string', description: 'New description of what the scene does.' },
+        whenToUse: { type: 'string', description: 'New condition for choosing the scene.' },
         params: {
           type: 'array',
+          description: 'Complete replacement parameter list; include every parameter that should remain.',
           items: {
             type: 'object',
             additionalProperties: false,
             properties: {
-              name: { type: 'string' },
-              type: { type: 'string' },
-              required: { type: 'boolean' },
-              description: { type: 'string' },
+              name: { type: 'string', required: true, description: 'Parameter name, no spaces.' },
+              type: { type: 'string', required: true, enum: ['string', 'number', 'boolean'], description: 'Parameter value type.' },
+              required: { type: 'boolean', required: true, description: 'Whether the parameter is required.' },
+              description: { type: 'string', description: 'What the parameter means.' },
             },
           },
         },
-        template: { type: 'string' },
-        solution: { type: 'string' },
+        template: {
+          type: 'string',
+          description: `${placeholderHint} New SQL template; never wrap placeholders in single quotes. Shown for review only, never executed.`,
+        },
+        solution: {
+          type: 'string',
+          description: `${placeholderHint} New solution or operation steps text; values are substituted as plain text. Shown for review only.`,
+        },
       },
     },
-  },
+  }
+}
+
+function createGetSceneTool(getConfig) {
+  return defineTool({
+    name: 'get_scene',
+    description:
+      'Read the full current definition of one configured intent-recognition scene by id, including its parameters, SQL template, and solution text. Use before proposing an update when you need current values.',
+    parameters: {
+      sceneId: { type: 'string', required: true, description: 'Exact id of the configured scene to read.' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          status: { type: 'string', enum: ['found'] },
+          scene: sceneObjectOutputSchema,
+        },
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: formatSceneDefinition(value.scene) }]
+      },
+    },
+    async execute(args) {
+      const sceneId = typeof args.sceneId === 'string' ? args.sceneId.trim() : ''
+      const { scenes } = getConfig()
+      const scene = scenes.find(item => item.id === sceneId)
+      if (scene === undefined) {
+        const ids = scenes.map(item => item.id).join(', ') || '(none)'
+        throw new Error(`Scene "${sceneId}" not found. Existing scene ids: ${ids}.`)
+      }
+      return { status: 'found', scene }
+    },
+  })
+}
+
+function createProposeSceneUpdateTool(getConfig) {
+  return defineTool({
+    name: 'propose_scene_update',
+    description:
+      'Validate a proposed modification to an existing intent-recognition scene without saving anything. Pass the scene id and only the fields to change. Show the returned updated scene to the user and ask whether to save it; call save_scene_update only after explicit confirmation.',
+    parameters: sceneUpdateParameters(),
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          status: { type: 'string', enum: ['proposed'] },
+          scene: sceneObjectOutputSchema,
+          changedFields: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: formatSceneUpdatePreview(value.scene, value.changedFields) }]
+      },
+    },
+    async execute(args) {
+      const { scenes } = getConfig()
+      const result = validateSceneUpdate(args, scenes)
+      if (!result.ok) {
+        throw new Error(`Scene update draft rejected: ${result.errors.join(' ')}`)
+      }
+      return { status: 'proposed', scene: result.value.scene, changedFields: result.value.changedFields }
+    },
+  })
+}
+
+function createSaveSceneUpdateTool(getConfig, getSettings) {
+  return defineTool({
+    name: 'save_scene_update',
+    description:
+      'Save a modification to an existing intent-recognition scene after the user has explicitly confirmed the update returned by propose_scene_update. The user also sees an approval dialog; the updated scene is active immediately when approved.',
+    parameters: sceneUpdateParameters(),
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          status: { type: 'string', enum: ['saved'] },
+          sceneId: { type: 'string' },
+          sceneName: { type: 'string' },
+          changedFields: { type: 'array', items: { type: 'string' } },
+          scenesCount: { type: 'integer' },
+        },
+      },
+      render(_args, value) {
+        return [{
+          type: 'text',
+          text: `Scene updated and active immediately: ${value.sceneName} (${value.sceneId}). Changed fields: ${value.changedFields.join(', ')}. Total configured scenes: ${value.scenesCount}.`,
+        }]
+      },
+    },
+    async execute(args) {
+      const { scenes } = getConfig()
+      const result = validateSceneUpdate(args, scenes)
+      if (!result.ok) {
+        throw new Error(`Scene not updated: ${result.errors.join(' ')}`)
+      }
+      const settings = getSettings()
+      if (settings === null || settings === undefined) {
+        throw new Error('Scene not updated: the settings service is unavailable in this profile.')
+      }
+      const updated = result.value.scene
+      const nextScenes = scenes.map(scene => scene.id === updated.id ? updated : scene)
+      try {
+        await settings.mutate(ROW_ID, [{ op: 'set', path: ['scenes'], value: nextScenes }])
+      } catch (error) {
+        const detail = error && typeof error.message === 'string' ? error.message : String(error)
+        throw new Error(`Scene not updated: ${detail}`)
+      }
+      return {
+        status: 'saved',
+        sceneId: updated.id,
+        sceneName: updated.name,
+        changedFields: result.value.changedFields,
+        scenesCount: nextScenes.length,
+      }
+    },
+  })
 }
 
 function createProposeSceneTool(getConfig) {
@@ -401,6 +570,25 @@ export function apply(ctx, config) {
     'dsh-intent-recognition: save_scene tool',
   )
 
+  // Scene update tools: read one scene, propose a modification, save it after
+  // explicit confirmation and approval.
+  const getSceneTool = createGetSceneTool(() => currentConfig(config))
+  const proposeSceneUpdateTool = createProposeSceneUpdateTool(() => currentConfig(config))
+  const saveSceneUpdateTool = createSaveSceneUpdateTool(() => currentConfig(config), () => settingsService)
+  const sceneToolWhen = ({ agent } = {}) => currentConfig(config).enabled && !sessionDisabled(config, agent)
+  ctx.effect(
+    () => ctx.tools.register(getSceneTool, { when: sceneToolWhen }),
+    'dsh-intent-recognition: get_scene tool',
+  )
+  ctx.effect(
+    () => ctx.tools.register(proposeSceneUpdateTool, { when: sceneToolWhen }),
+    'dsh-intent-recognition: propose_scene_update tool',
+  )
+  ctx.effect(
+    () => ctx.tools.register(saveSceneUpdateTool, { when: sceneToolWhen }),
+    'dsh-intent-recognition: save_scene_update tool',
+  )
+
   // /intent [on|off|status] toggles the plugin for the receiving session only.
   ctx.inject(['commands'], (commandCtx) => {
     commandCtx.effect(
@@ -457,11 +645,23 @@ export function apply(ctx, config) {
     )
   })
 
-  // Require explicit user approval before save_scene writes configuration.
+  // Require explicit user approval before save_scene / save_scene_update write configuration.
   ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next()
-    if (exec.name !== 'save_scene' || decision.kind !== 'allow') return decision
+    if ((exec.name !== 'save_scene' && exec.name !== 'save_scene_update') || decision.kind !== 'allow') return decision
     const args = exec.arguments !== null && typeof exec.arguments === 'object' ? exec.arguments : {}
+    if (exec.name === 'save_scene_update') {
+      const sceneId = typeof args.sceneId === 'string' ? args.sceneId.trim() : 'scene'
+      const fields = args.changes !== null && typeof args.changes === 'object' ? Object.keys(args.changes).join(', ') : ''
+      return {
+        kind: 'ask',
+        reason: `Update intent-recognition scene "${sceneId}"${fields ? ` (fields: ${fields})` : ''} in this profile's configuration`,
+        displayReason: {
+          en: `Save changes to scene "${sceneId}"${fields ? ` (${fields})` : ''} in intent recognition configuration?`,
+          zh: `将场景“${sceneId}”的修改${fields ? `（${fields}）` : ''}保存到意图识别配置？`,
+        },
+      }
+    }
     const sceneId = typeof args.id === 'string' ? args.id.trim() : ''
     const sceneName = typeof args.name === 'string' ? args.name.trim() : ''
     const label = sceneName !== '' && sceneId !== '' ? `${sceneName} (${sceneId})` : sceneName || sceneId || 'scene'
