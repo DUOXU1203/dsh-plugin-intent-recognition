@@ -172,6 +172,7 @@ test('configuration page imports the example preset and saves through form.mutat
   assert.equal(mutations[0].ops[0].value, true)
   const scenes = mutations[0].ops[1].value
   assert.equal(scenes.length, 3)
-  assert.deepEqual(Object.keys(scenes[0]), ['id', 'name', 'purpose', 'whenToUse', 'params'])
+  assert.deepEqual(Object.keys(scenes[0]), ['id', 'name', 'purpose', 'whenToUse', 'params', 'template'])
+  assert.match(scenes[0].template, /\{\{contractNo\}\}/)
   assert.match(textOf(tree), /Saved and active now/)
 })

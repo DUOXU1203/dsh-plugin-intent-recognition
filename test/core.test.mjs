@@ -6,6 +6,9 @@ import {
   buildPromptSection,
   formatResult,
   normalizeScenes,
+  renderSqlTemplate,
+  sqlLiteral,
+  templatePlaceholders,
   validateSubmission,
 } from '../lib/core.js'
 
@@ -51,6 +54,7 @@ test('normalizeScenes trims, drops invalid entries and duplicate params', () => 
       { name: 'x', type: 'string', required: false, description: '' },
       { name: 'y', type: 'string', required: true, description: '' },
     ],
+    template: '',
   })
 })
 
@@ -185,6 +189,126 @@ test('formatResult renders recognized candidates with params and missing fields'
   assert.match(rendered, /Status: recognized/)
   assert.match(rendered, /contractNo = "CON-001"/)
   assert.match(rendered, /Missing required parameters: creditNo \(string — Credit limit number\)/)
+})
+
+const TEMPLATED_SCENES = [
+  {
+    id: 'bind_contract_credit',
+    name: 'Bind contract to credit limit',
+    purpose: 'Bind.',
+    whenToUse: 'Bind.',
+    params: [
+      { name: 'contractNo', type: 'string', required: true, description: '' },
+      { name: 'creditNo', type: 'string', required: true, description: '' },
+      { name: 'amount', type: 'number', required: false, description: '' },
+      { name: 'urgent', type: 'boolean', required: false, description: '' },
+    ],
+    template: "UPDATE credit_limit SET contract_no = {{contractNo}}, amount = {{amount}}, urgent = {{urgent}} WHERE credit_no = {{creditNo}}",
+  },
+  {
+    id: 'note_only',
+    name: 'No template',
+    purpose: 'Recognition only.',
+    whenToUse: 'When no SQL is wanted.',
+    params: [{ name: 'text', type: 'string', required: true, description: '' }],
+    template: '',
+  },
+]
+
+test('templatePlaceholders lists unique names in order', () => {
+  assert.deepEqual(templatePlaceholders('a {{ x }} b {{y}} c {{ x }}'), ['x', 'y'])
+  assert.deepEqual(templatePlaceholders(''), [])
+})
+
+test('sqlLiteral quotes strings, escapes single quotes, and renders numbers and booleans', () => {
+  assert.equal(sqlLiteral('string', "O'Brien"), "'O''Brien'")
+  assert.equal(sqlLiteral('string', 'CON-001'), "'CON-001'")
+  assert.equal(sqlLiteral('number', 123.5), '123.5')
+  assert.equal(sqlLiteral('boolean', true), 'TRUE')
+  assert.equal(sqlLiteral('boolean', false), 'FALSE')
+})
+
+test('renderSqlTemplate fills all placeholders when values are present', () => {
+  const scene = normalizeScenes(TEMPLATED_SCENES)[0]
+  const rendered = renderSqlTemplate(scene.template, scene, {
+    contractNo: "CON'1",
+    creditNo: 'CRE-1',
+    amount: 500,
+    urgent: true,
+  })
+  assert.equal(rendered.error, undefined)
+  assert.deepEqual(rendered.missing, [])
+  assert.equal(
+    rendered.sql,
+    "UPDATE credit_limit SET contract_no = 'CON''1', amount = 500, urgent = TRUE WHERE credit_no = 'CRE-1'",
+  )
+})
+
+test('renderSqlTemplate reports missing referenced parameters and generates no SQL', () => {
+  const scene = normalizeScenes(TEMPLATED_SCENES)[0]
+  const rendered = renderSqlTemplate(scene.template, scene, { contractNo: 'CON-1' })
+  assert.equal(rendered.sql, undefined)
+  assert.deepEqual(rendered.missing, ['amount', 'urgent', 'creditNo'])
+})
+
+test('renderSqlTemplate reports placeholders not defined by the scene', () => {
+  const scene = normalizeScenes(TEMPLATED_SCENES)[0]
+  const rendered = renderSqlTemplate('SELECT {{contractNo}}, {{missing}}', scene, { contractNo: 'CON-1' })
+  assert.equal(rendered.sql, undefined)
+  assert.match(rendered.error, /undefined parameter\(s\): missing/)
+})
+
+test('validateSubmission adds sql when template params are complete and templateMissing when not', () => {
+  const complete = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{
+      sceneId: 'bind_contract_credit',
+      reason: 'Bind.',
+      params: { contractNo: 'CON-1', creditNo: 'CRE-1', amount: 100, urgent: false },
+    }],
+  })
+  assert.equal(complete.ok, true)
+  const candidate = complete.value.candidates[0]
+  assert.equal(candidate.sql, "UPDATE credit_limit SET contract_no = 'CON-1', amount = 100, urgent = FALSE WHERE credit_no = 'CRE-1'")
+  assert.equal(candidate.templateMissing, undefined)
+
+  const incomplete = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{ sceneId: 'bind_contract_credit', reason: 'Bind.', params: { contractNo: 'CON-1' } }],
+  })
+  assert.equal(incomplete.ok, true)
+  const partial = incomplete.value.candidates[0]
+  assert.equal(partial.sql, undefined)
+  assert.deepEqual(partial.templateMissing, ['amount', 'urgent', 'creditNo'])
+
+  const noTemplate = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{ sceneId: 'note_only', reason: 'No SQL.', params: { text: 'hi' } }],
+  })
+  assert.equal(noTemplate.value.candidates[0].sql, undefined)
+  assert.equal(noTemplate.value.candidates[0].templateMissing, undefined)
+  assert.equal(noTemplate.value.candidates[0].templateError, undefined)
+})
+
+test('formatResult and prompt describe SQL as display-only and forbid model-written SQL', () => {
+  const result = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{
+      sceneId: 'bind_contract_credit',
+      reason: 'Bind.',
+      params: { contractNo: 'CON-1', creditNo: 'CRE-1', amount: 100, urgent: false },
+    }],
+  })
+  const rendered = formatResult(result.value)
+  assert.match(rendered, /Generated SQL \(display only, NOT executed\)/)
+  assert.match(rendered, /UPDATE credit_limit SET contract_no = 'CON-1'/)
+  assert.match(rendered, /never write, rewrite, or complete SQL yourself/)
+
+  const partial = validateSubmission(TEMPLATED_SCENES, {
+    candidates: [{ sceneId: 'bind_contract_credit', reason: 'Bind.', params: { contractNo: 'CON-1' } }],
+  })
+  const partialText = formatResult(partial.value)
+  assert.match(partialText, /SQL not generated: missing template parameters: amount, urgent, creditNo/)
+
+  const prompt = buildPromptSection(TEMPLATED_SCENES, { enabled: true })
+  assert.match(prompt, /Never write, rewrite, or complete SQL yourself/)
+  assert.match(prompt, /never executed by this plugin/)
 })
 
 test('example preset file and client-embedded preset agree on scene ids', async () => {

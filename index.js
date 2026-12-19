@@ -28,6 +28,7 @@ const SceneSchema = z.object({
   purpose: z.string().default(''),
   whenToUse: z.string().default(''),
   params: z.array(ParamSchema).default([]),
+  template: z.string().default(''),
 })
 
 // Volatile fields are handed to apply() as live references and persist in the
@@ -56,7 +57,7 @@ function createRecognizeTool(getConfig) {
   return defineTool({
     name: 'recognize_intent',
     description:
-      'Submit your intent-recognition analysis for the user request against the configured scenes. Call once per request with up to 3 candidate scenes ordered most likely first; pass an empty candidates array when no scene matches. The tool validates scene ids, parameter names and types against the configuration and reports missing required parameters; a rejected submission returns an error you must correct.',
+      'Submit your intent-recognition analysis for the user request against the configured scenes. Call once per request with up to 3 candidate scenes ordered most likely first; pass an empty candidates array when no scene matches. The tool validates scene ids, parameter names and types against the configuration, reports missing required parameters, and fills each scene\'s configured SQL template when all parameters the template references are present. Returned SQL is for display only and is never executed. A rejected submission returns an error you must correct.',
     parameters: {
       candidates: {
         type: 'array',
@@ -105,6 +106,9 @@ function createRecognizeTool(getConfig) {
                 sceneName: { type: 'string' },
                 reason: { type: 'string' },
                 params: { type: 'object', additionalProperties: true },
+                sql: { type: 'string' },
+                templateMissing: { type: 'array', items: { type: 'string' } },
+                templateError: { type: 'string' },
                 missingRequired: {
                   type: 'array',
                   items: {

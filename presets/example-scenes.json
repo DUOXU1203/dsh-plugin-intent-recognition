@@ -8,7 +8,8 @@
       "params": [
         { "name": "contractNo", "type": "string", "required": true, "description": "Contract number, e.g. CON-001" },
         { "name": "creditNo", "type": "string", "required": true, "description": "Credit limit number, e.g. CRE-001" }
-      ]
+      ],
+      "template": "UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}"
     },
     {
       "id": "create_credit_limit",
@@ -19,7 +20,8 @@
         { "name": "customerName", "type": "string", "required": true, "description": "Customer name" },
         { "name": "amount", "type": "number", "required": true, "description": "Credit limit amount" },
         { "name": "currency", "type": "string", "required": false, "description": "Currency code, e.g. CNY or USD" }
-      ]
+      ],
+      "template": "INSERT INTO credit_limit (customer_name, amount) VALUES ({{customerName}}, {{amount}})"
     },
     {
       "id": "revoke_credit_limit",
@@ -29,7 +31,8 @@
       "params": [
         { "name": "creditNo", "type": "string", "required": true, "description": "Credit limit number, e.g. CRE-001" },
         { "name": "reason", "type": "string", "required": false, "description": "Reason for revoking" }
-      ]
+      ],
+      "template": "DELETE FROM credit_limit WHERE credit_no = {{creditNo}}"
     }
   ]
 }

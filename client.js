@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
     const NS = PKG
     const PARAM_TYPES = ['string', 'number', 'boolean']
     const ID_PATTERN = /^[A-Za-z0-9_.-]+$/
+    const TEMPLATE_PLACEHOLDER = /\{\{\s*([^{}]+?)\s*\}\}/g
+    const TEMPLATE_QUOTED_PLACEHOLDER = /'\s*\{\{\s*([^{}]+?)\s*\}\}\s*'/g
 
     /** Generic demo scenes embedded for the "Import example preset" button. Keep in sync with presets/example-scenes.json. */
     const EXAMPLE_SCENES = [
@@ -34,6 +36,7 @@ window.__ModuleLoader__.load({
           { name: 'contractNo', type: 'string', required: true, description: 'Contract number, e.g. CON-001' },
           { name: 'creditNo', type: 'string', required: true, description: 'Credit limit number, e.g. CRE-001' },
         ],
+        template: 'UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}',
       },
       {
         id: 'create_credit_limit',
@@ -45,6 +48,7 @@ window.__ModuleLoader__.load({
           { name: 'amount', type: 'number', required: true, description: 'Credit limit amount' },
           { name: 'currency', type: 'string', required: false, description: 'Currency code, e.g. CNY or USD' },
         ],
+        template: 'INSERT INTO credit_limit (customer_name, amount) VALUES ({{customerName}}, {{amount}})',
       },
       {
         id: 'revoke_credit_limit',
@@ -55,6 +59,7 @@ window.__ModuleLoader__.load({
           { name: 'creditNo', type: 'string', required: true, description: 'Credit limit number, e.g. CRE-001' },
           { name: 'reason', type: 'string', required: false, description: 'Reason for revoking' },
         ],
+        template: 'DELETE FROM credit_limit WHERE credit_no = {{creditNo}}',
       },
     ]
 
@@ -62,10 +67,10 @@ window.__ModuleLoader__.load({
       zh: {
         'meta.title': '意图识别',
         'meta.description':
-          '把自然语言需求对到你自己配置的场景和参数：DSH 自带模型按固定规则识别并提交，插件用本地规则校验后返回候选场景、已提取参数和缺失的必填项。只做识别，不生成方案、不执行操作。',
+          '把自然语言需求对到你自己配置的场景和参数，并可按场景的 SQL 模板用本地规则生成可查看的 SQL：DSH 自带模型按固定规则识别并提交，插件校验场景、参数和类型后返回候选场景、已提取参数、缺失项和补齐参数后的 SQL。SQL 仅展示，不执行，也不连数据库。',
         title: '意图识别',
         subtitle:
-          '配置可识别的场景和每个场景需要的参数。对话中由 DSH 模型识别场景并提取参数，本插件按规则校验后返回结果。',
+          '配置可识别的场景、每个场景需要的参数，以及可选的 SQL 模板。对话中由 DSH 模型识别场景并提取参数，本插件按规则校验后返回结果；参数齐全时按模板生成 SQL 供查看，不执行任何操作。',
         enabled: '启用意图识别',
         enabledHint: '关闭后不再向模型注入识别规则，也不提供识别工具。',
         loading: '正在读取配置…',
@@ -116,14 +121,21 @@ window.__ModuleLoader__.load({
         saveFailed: '保存失败：',
         fixErrors: '配置未保存，请修正上述问题。',
         emptyParams: '暂无参数',
+        template: 'SQL 模板（可选）',
+        templateHint:
+          '用 {{参数名}} 占位符引用本场景的参数。字符串会自动加单引号并转义内部的单引号，数字和布尔原样输出；占位符不要自己加单引号。参数齐全时才生成，SQL 仅展示不执行。',
+        templateParams: '可用占位符',
+        templatePlaceholder: 'UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}',
+        errTemplateUnknownParam: 'SQL 模板引用了未定义的参数：',
+        errTemplateQuoted: 'SQL 模板中的占位符不要自己加单引号：',
       },
       en: {
         'meta.title': 'Intent recognition',
         'meta.description':
-          'Map natural-language requests to scenes and parameters you configure: the built-in DSH model recognizes and submits its analysis, and the plugin validates it with local rules before returning candidate scenes, extracted parameters, and missing required fields. Recognition only; it never generates plans or executes operations.',
+          'Map natural-language requests to scenes and parameters you configure, and render a reviewable SQL statement from each scene\'s optional SQL template with local rules: the built-in DSH model recognizes and submits its analysis, and the plugin validates scene ids, parameters, and types before returning candidate scenes, extracted parameters, missing fields, and SQL filled with the provided values. SQL is for display only: it is never executed and no database connection is used.',
         title: 'Intent recognition',
         subtitle:
-          'Configure the scenes to recognize and the parameters each scene needs. In chat, the DSH model recognizes the scene and extracts parameters; this plugin validates the result with local rules before returning it.',
+          'Configure the scenes to recognize, each scene\'s parameters, and an optional SQL template. In chat, the DSH model recognizes the scene and extracts parameters; this plugin validates the result and, when all parameters are present, fills the template to show reviewable SQL without executing anything.',
         enabled: 'Enable intent recognition',
         enabledHint: 'When off, no recognition rules are added to the prompt and the recognition tool is not offered.',
         loading: 'Loading configuration…',
@@ -175,6 +187,13 @@ window.__ModuleLoader__.load({
         saveFailed: 'Save failed: ',
         fixErrors: 'Not saved. Fix the problems above.',
         emptyParams: 'No parameters',
+        template: 'SQL template (optional)',
+        templateHint:
+          'Reference this scene\'s parameters with {{name}} placeholders. Strings are quoted automatically with inner single quotes escaped; numbers and booleans are emitted as-is. Do not add quotes around placeholders yourself. SQL is generated only when every referenced value is present, and is shown for review only — never executed.',
+        templateParams: 'Available placeholders',
+        templatePlaceholder: 'UPDATE credit_limit SET contract_no = {{contractNo}} WHERE credit_no = {{creditNo}}',
+        errTemplateUnknownParam: 'SQL template references an undefined parameter: ',
+        errTemplateQuoted: 'Do not wrap template placeholders in single quotes: ',
       },
     }
 
@@ -222,6 +241,7 @@ window.__ModuleLoader__.load({
 .dsh-ir-errors { margin: 0; padding-left: 18px; }
 .dsh-ir-errors li { margin: 2px 0; }
 .dsh-ir-empty { color: var(--dsw-alias-label-tertiary, #8b919c); }
+.dsh-ir-sql { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; white-space: pre; overflow-x: auto; }
 `
 
     const styles = {
@@ -233,7 +253,7 @@ window.__ModuleLoader__.load({
     }
 
     function emptyScene() {
-      return { id: '', name: '', purpose: '', whenToUse: '', params: [] }
+      return { id: '', name: '', purpose: '', whenToUse: '', params: [], template: '' }
     }
 
     function emptyParam() {
@@ -256,6 +276,7 @@ window.__ModuleLoader__.load({
             required: Boolean(param && param.required),
             description: text(param && param.description),
           })),
+          template: typeof (scene && scene.template) === 'string' ? scene.template : '',
         })),
       }
     }
@@ -274,6 +295,7 @@ window.__ModuleLoader__.load({
             required: param.required === true,
             description: text(param.description),
           })),
+          template: typeof scene.template === 'string' ? scene.template.replace(/\r\n?/g, '\n').trim() : '',
         })),
       }
     }
@@ -307,6 +329,25 @@ window.__ModuleLoader__.load({
           else paramNames.add(paramName)
           if (!PARAM_TYPES.includes(param.type)) errors.push(`${paramLabel}: ${t('errParamTypeInvalid')}`)
         })
+
+        const template = typeof scene.template === 'string' ? scene.template : ''
+        if (template.trim() !== '') {
+          const declared = paramNames
+          const reportedUnknown = new Set()
+          for (const match of template.matchAll(TEMPLATE_PLACEHOLDER)) {
+            const name = match[1].trim()
+            if (name === '' || declared.has(name) || reportedUnknown.has(name)) continue
+            reportedUnknown.add(name)
+            errors.push(`${label}: ${t('errTemplateUnknownParam')}${name}`)
+          }
+          const reportedQuoted = new Set()
+          for (const match of template.matchAll(TEMPLATE_QUOTED_PLACEHOLDER)) {
+            const name = match[1].trim()
+            if (name === '' || reportedQuoted.has(name)) continue
+            reportedQuoted.add(name)
+            errors.push(`${label}: ${t('errTemplateQuoted')}${name}`)
+          }
+        }
       })
       return errors
     }
@@ -500,6 +541,20 @@ window.__ModuleLoader__.load({
                     className: 'dsh-ir-textarea', rows: 2, disabled: disabled, value: scene.whenToUse,
                     onChange: (event) => patchScene(sceneIndex, { whenToUse: event.target.value }),
                   }),
+                ),
+                h('div', { className: 'dsh-ir-field' },
+                  h('span', { className: 'dsh-ir-label' }, tr('template')),
+                  h('textarea', {
+                    className: 'dsh-ir-textarea dsh-ir-sql', rows: 3, disabled: disabled, spellCheck: false,
+                    value: scene.template || '', placeholder: tr('templatePlaceholder'),
+                    'aria-label': tr('template'),
+                    onChange: (event) => patchScene(sceneIndex, { template: event.target.value }),
+                  }),
+                  h('span', { className: 'dsh-ir-hint' }, tr('templateHint')),
+                  scene.params.some(param => text(param.name) !== '')
+                    ? h('span', { className: 'dsh-ir-hint' },
+                        `${tr('templateParams')}: ${scene.params.map(param => text(param.name)).filter(name => name !== '').map(name => '{{' + name + '}}').join(', ')}`)
+                    : null,
                 ),
                 h('div', { className: 'dsh-ir-field' },
                   h('div', { className: 'dsh-ir-card-head' },
